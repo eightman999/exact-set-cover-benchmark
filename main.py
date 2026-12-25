@@ -1,35 +1,60 @@
-# Minimum set cover solver.
-#
-# Each subset is kept as an integer bitmask over the universe. Empty,
-# duplicated and dominated masks are filtered out, then an iterative
-# deepening DFS searches for the smallest cover. The search always
-# branches on the uncovered element contained in the fewest candidate
-# masks (a static ranking, computed once) and is pruned by two lower
-# bounds: ceil(uncovered / largest mask) and a packing bound built from
-# the union of masks reachable through each element.
+"""Exact minimum set cover solver.
+
+The universe is encoded as bit positions of a Python integer, so every
+subset is a single int. After filtering out empty, duplicate and
+dominated masks, an iterative-deepening DFS finds the smallest cover.
+The DFS branches on the still-uncovered element that appears in the
+fewest masks (ranked once, up front) and is pruned by two lower bounds:
+ceil(uncovered / widest mask) and a packing bound derived from the
+union of masks reachable through each element.
+"""
 import os
 import sys
 
 
+def parse_cases(path):
+    """Yield (universe_size, mask_list) per instance from one file."""
+    with open(path, "rb") as handle:
+        tokens = list(map(int, handle.read().split()))
+
+    pos = 0
+    case_count = tokens[pos]
+    pos += 1
+    for _ in range(case_count):
+        universe_size, subset_count = tokens[pos:pos + 2]
+        pos += 2
+        masks = []
+        for _ in range(subset_count):
+            length = tokens[pos]
+            pos += 1
+            mask = 0
+            for element in tokens[pos:pos + length]:
+                mask |= 1 << element
+            pos += length
+            masks.append(mask)
+        yield universe_size, masks
+
+
 def minimum_cover(universe_size, subsets):
+    """Smallest number of subsets covering the universe, or -1."""
     full = (1 << universe_size) - 1
 
-    # Unique non-empty masks, largest first, skipping any mask already
-    # covered by a kept one.
+    # Distinct non-empty masks, widest first. A mask is useless while a
+    # previously kept (and therefore at least as wide) mask contains it.
     kept = []
     for mask in sorted(
         {m for m in subsets if m}, key=lambda m: -m.bit_count()
     ):
-        if not any(mask | prev == prev for prev in kept):
+        if all(mask & ~prev for prev in kept):
             kept.append(mask)
 
-    reachable = 0
+    union = 0
     for mask in kept:
-        reachable |= mask
-    if reachable != full:
+        union |= mask
+    if union != full:
         return -1
 
-    # holders[e]: indices of masks containing element e.
+    # holders[e]: indices of the kept masks that contain element e.
     holders = [[] for _ in range(universe_size)]
     for index, mask in enumerate(kept):
         bits = mask
@@ -38,19 +63,15 @@ def minimum_cover(universe_size, subsets):
             holders[low.bit_length() - 1].append(index)
             bits ^= low
 
-    # shadow[e]: everything coverable together with element e. While
-    # counting a packing, taking one element rules out every element
-    # that could share a mask with it.
+    # shadow[e]: union of every mask that could cover element e. In a
+    # packing, covering e rules out all of shadow[e] at once.
     shadow = [0] * universe_size
     for element in range(universe_size):
-        spread = 0
         for index in holders[element]:
-            spread |= kept[index]
-        shadow[element] = spread
+            shadow[element] |= kept[index]
 
     widest = max(mask.bit_count() for mask in kept)
-    # The holder lists never shrink, so the branch order is fixed:
-    # rarest elements first.
+    # Static branch order: elements held by few masks first.
     branch_order = sorted(range(universe_size), key=lambda e: len(holders[e]))
 
     def packing_bound(uncovered, cap):
@@ -69,27 +90,27 @@ def minimum_cover(universe_size, subsets):
             return True
         if budget == 0:
             return False
-        if (uncovered.bit_count() + widest - 1) // widest > budget:
+        if -(-uncovered.bit_count() // widest) > budget:
             return False
         if packing_bound(uncovered, budget) > budget:
             return False
-        for element in branch_order:
-            if uncovered >> element & 1:
-                break
+        element = next(
+            e for e in branch_order if uncovered >> e & 1
+        )
         choices = holders[element]
         if len(choices) == 1:
             return covers_within(uncovered & ~kept[choices[0]], budget - 1)
-        choices = sorted(
+        ranked = sorted(
             choices, key=lambda i: -(kept[i] & uncovered).bit_count()
         )
-        for index in choices:
-            if covers_within(uncovered & ~kept[index], budget - 1):
-                return True
-        return False
+        return any(
+            covers_within(uncovered & ~kept[i], budget - 1)
+            for i in ranked
+        )
 
     sys.setrecursionlimit(10000)
     depth = max(
-        (full.bit_count() + widest - 1) // widest,
+        -(-full.bit_count() // widest),
         packing_bound(full, universe_size),
     )
     while not covers_within(full, depth):
@@ -102,26 +123,12 @@ def main():
     output_dir = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
 
     source = os.listdir(input_dir)[0]
-    with open(os.path.join(input_dir, source), "rb") as handle:
-        tokens = list(map(int, handle.read().split()))
-
-    cursor = 0
-    case_count = tokens[cursor]
-    cursor += 1
-    answers = []
-    for _ in range(case_count):
-        universe_size, subset_count = tokens[cursor:cursor + 2]
-        cursor += 2
-        masks = []
-        for _ in range(subset_count):
-            length = tokens[cursor]
-            cursor += 1
-            mask = 0
-            for element in tokens[cursor:cursor + length]:
-                mask |= 1 << element
-            cursor += length
-            masks.append(mask)
-        answers.append(str(minimum_cover(universe_size, masks)))
+    answers = [
+        str(minimum_cover(universe_size, masks))
+        for universe_size, masks in parse_cases(
+            os.path.join(input_dir, source)
+        )
+    ]
 
     if source.endswith(".in"):
         target = source[:-3] + ".out"
