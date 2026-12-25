@@ -3,6 +3,7 @@
 # branch on the uncovered element contained in the fewest subsets and
 # prune with the larger of a ceil-by-largest-subset bound and a packing
 # bound of pairwise incompatible elements.
+# The branching element order is static because the subsets holding an element never change, so it is sorted once before the search.
 import os
 import sys
 
