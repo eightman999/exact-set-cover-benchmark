@@ -1,3 +1,8 @@
+# Store every subset as an integer bitmask, then discard empty,
+# duplicate and dominated subsets. Search with iterative deepening:
+# branch on the uncovered element contained in the fewest subsets and
+# prune with the larger of a ceil-by-largest-subset bound and a packing
+# bound of pairwise incompatible elements.
 import os
 import sys
 
